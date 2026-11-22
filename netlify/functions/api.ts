@@ -1,4 +1,4 @@
-import { Handler, HandlerEvent, HandlerContext } from '@netlify/functions';
+import type { Context } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -37,6 +37,7 @@ interface ProjectData {
 
 const STORE_NAME = 'project-tracker';
 const DATA_KEY = 'project-data';
+const INIT_KEY = 'initialized';
 
 const createSeedData = (): ProjectData => {
   const now = new Date().toISOString();
@@ -212,14 +213,6 @@ const createSeedData = (): ProjectData => {
   return { tasks, stages, teamMembers, lastUpdated: now };
 };
 
-const checkAuth = (event: HandlerEvent): boolean => {
-  const teamPassword = process.env.TEAM_PASSWORD;
-  if (!teamPassword) return true;
-  
-  const authHeader = event.headers['x-team-password'] || event.headers['X-Team-Password'];
-  return authHeader === teamPassword;
-};
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Content-Type, X-Team-Password',
@@ -227,40 +220,58 @@ const corsHeaders = {
   'Content-Type': 'application/json',
 };
 
-const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) => {
-  if (event.httpMethod === 'OPTIONS') {
-    return { statusCode: 204, headers: corsHeaders, body: '' };
+const jsonResponse = (data: unknown, status = 200): Response => {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: corsHeaders,
+  });
+};
+
+export default async (req: Request, context: Context): Promise<Response> => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
 
-  if (!checkAuth(event)) {
-    return {
-      statusCode: 401,
-      headers: corsHeaders,
-      body: JSON.stringify({ error: 'Неверный пароль команды' }),
-    };
+  const teamPassword = Netlify.env.get('TEAM_PASSWORD');
+  if (teamPassword) {
+    const authHeader = req.headers.get('X-Team-Password');
+    if (authHeader !== teamPassword) {
+      return jsonResponse({ error: 'Неверный пароль команды' }, 401);
+    }
   }
 
   const store = getStore(STORE_NAME);
-  const path = event.path.replace('/.netlify/functions/api', '').replace('/api', '');
-  const method = event.httpMethod;
+  const url = new URL(req.url);
+  const path = url.pathname.replace('/api', '');
+  const method = req.method;
 
   try {
     if (path === '' || path === '/') {
       if (method === 'GET') {
+        const initialized = await store.get(INIT_KEY);
         let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-        if (!data) {
+        
+        if (!initialized && !data) {
           data = createSeedData();
           await store.setJSON(DATA_KEY, data);
+          await store.set(INIT_KEY, 'true');
         }
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data) };
+        
+        if (!data) {
+          data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+        }
+        
+        return jsonResponse(data);
       }
     }
 
     if (path === '/tasks' || path === '/tasks/') {
       if (method === 'POST') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-        if (!data) data = createSeedData();
+        if (!data) {
+          data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+        }
         
         const now = new Date().toISOString();
         const newTask: Task = {
@@ -281,8 +292,9 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
         data.tasks.push(newTask);
         data.lastUpdated = now;
         await store.setJSON(DATA_KEY, data);
+        await store.set(INIT_KEY, 'true');
         
-        return { statusCode: 201, headers: corsHeaders, body: JSON.stringify(newTask) };
+        return jsonResponse(newTask, 201);
       }
     }
 
@@ -290,13 +302,15 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
     if (taskMatch) {
       const taskId = taskMatch[1];
       let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-      if (!data) data = createSeedData();
+      if (!data) {
+        data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+      }
 
       if (method === 'PUT') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         const taskIndex = data.tasks.findIndex(t => t.id === taskId);
         if (taskIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Задача не найдена' }) };
+          return jsonResponse({ error: 'Задача не найдена' }, 404);
         }
         
         const now = new Date().toISOString();
@@ -309,28 +323,30 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
         data.lastUpdated = now;
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data.tasks[taskIndex]) };
+        return jsonResponse(data.tasks[taskIndex]);
       }
 
       if (method === 'DELETE') {
         const taskIndex = data.tasks.findIndex(t => t.id === taskId);
         if (taskIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Задача не найдена' }) };
+          return jsonResponse({ error: 'Задача не найдена' }, 404);
         }
         
         data.tasks.splice(taskIndex, 1);
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true }) };
+        return jsonResponse({ success: true });
       }
     }
 
     if (path === '/stages' || path === '/stages/') {
       if (method === 'POST') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-        if (!data) data = createSeedData();
+        if (!data) {
+          data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+        }
         
         const maxOrder = Math.max(0, ...data.stages.map(s => s.order));
         const newStage: Stage = {
@@ -342,8 +358,9 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
         data.stages.push(newStage);
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
+        await store.set(INIT_KEY, 'true');
         
-        return { statusCode: 201, headers: corsHeaders, body: JSON.stringify(newStage) };
+        return jsonResponse(newStage, 201);
       }
     }
 
@@ -351,41 +368,45 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
     if (stageMatch) {
       const stageId = stageMatch[1];
       let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-      if (!data) data = createSeedData();
+      if (!data) {
+        data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+      }
 
       if (method === 'PUT') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         const stageIndex = data.stages.findIndex(s => s.id === stageId);
         if (stageIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Этап не найден' }) };
+          return jsonResponse({ error: 'Этап не найден' }, 404);
         }
         
         data.stages[stageIndex] = { ...data.stages[stageIndex], ...body, id: stageId };
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data.stages[stageIndex]) };
+        return jsonResponse(data.stages[stageIndex]);
       }
 
       if (method === 'DELETE') {
         const stageIndex = data.stages.findIndex(s => s.id === stageId);
         if (stageIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Этап не найден' }) };
+          return jsonResponse({ error: 'Этап не найден' }, 404);
         }
         
         data.stages.splice(stageIndex, 1);
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true }) };
+        return jsonResponse({ success: true });
       }
     }
 
     if (path === '/members' || path === '/members/') {
       if (method === 'POST') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-        if (!data) data = createSeedData();
+        if (!data) {
+          data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+        }
         
         const newMember: TeamMember = {
           id: uuidv4(),
@@ -395,8 +416,9 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
         data.teamMembers.push(newMember);
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
+        await store.set(INIT_KEY, 'true');
         
-        return { statusCode: 201, headers: corsHeaders, body: JSON.stringify(newMember) };
+        return jsonResponse(newMember, 201);
       }
     }
 
@@ -404,40 +426,43 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
     if (memberMatch) {
       const memberId = memberMatch[1];
       let data = await store.get(DATA_KEY, { type: 'json' }) as ProjectData | null;
-      if (!data) data = createSeedData();
+      if (!data) {
+        data = { tasks: [], stages: [], teamMembers: [], lastUpdated: new Date().toISOString() };
+      }
 
       if (method === 'PUT') {
-        const body = JSON.parse(event.body || '{}');
+        const body = await req.json();
         const memberIndex = data.teamMembers.findIndex(m => m.id === memberId);
         if (memberIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Участник не найден' }) };
+          return jsonResponse({ error: 'Участник не найден' }, 404);
         }
         
         data.teamMembers[memberIndex] = { ...data.teamMembers[memberIndex], ...body, id: memberId };
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data.teamMembers[memberIndex]) };
+        return jsonResponse(data.teamMembers[memberIndex]);
       }
 
       if (method === 'DELETE') {
         const memberIndex = data.teamMembers.findIndex(m => m.id === memberId);
         if (memberIndex === -1) {
-          return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Участник не найден' }) };
+          return jsonResponse({ error: 'Участник не найден' }, 404);
         }
         
         data.teamMembers.splice(memberIndex, 1);
         data.lastUpdated = new Date().toISOString();
         await store.setJSON(DATA_KEY, data);
         
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true }) };
+        return jsonResponse({ success: true });
       }
     }
 
     if (path === '/reset' && method === 'POST') {
       const data = createSeedData();
       await store.setJSON(DATA_KEY, data);
-      return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data) };
+      await store.set(INIT_KEY, 'true');
+      return jsonResponse(data);
     }
 
     if (path === '/clear' && method === 'POST') {
@@ -448,18 +473,17 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
         lastUpdated: new Date().toISOString(),
       };
       await store.setJSON(DATA_KEY, data);
-      return { statusCode: 200, headers: corsHeaders, body: JSON.stringify(data) };
+      await store.set(INIT_KEY, 'true');
+      return jsonResponse(data);
     }
 
-    return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ error: 'Маршрут не найден' }) };
+    return jsonResponse({ error: 'Маршрут не найден' }, 404);
   } catch (error) {
     console.error('API Error:', error);
-    return {
-      statusCode: 500,
-      headers: corsHeaders,
-      body: JSON.stringify({ error: 'Внутренняя ошибка сервера', details: String(error) }),
-    };
+    return jsonResponse({ error: 'Внутренняя ошибка сервера', details: String(error) }, 500);
   }
 };
 
-export { handler };
+export const config = {
+  path: ['/api', '/api/*'],
+};
