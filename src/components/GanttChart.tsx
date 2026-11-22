@@ -162,7 +162,7 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
-        <div className="gantt" style={{ width: 250 + totalDays * DAY_WIDTH }}>
+        <div className="gantt" style={{ width: 220 + totalDays * DAY_WIDTH }}>
           <div className="gantt-header">
             <div className="gantt-header-tasks">Задача</div>
             <div className="gantt-header-timeline">
@@ -185,7 +185,7 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
               return (
                 <div key={stageId} className="gantt-stage">
                   <div className="gantt-stage-header">
-                    <div className="gantt-stage-name">{getStageName(stageId)}</div>
+                    <div className="gantt-stage-name" title={getStageName(stageId)}>{getStageName(stageId)}</div>
                     <div className="gantt-stage-timeline">
                       <div className="gantt-grid">
                         {days.map((day, i) => (
@@ -268,7 +268,7 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
             
             <div
               className="gantt-today-line"
-              style={{ left: 250 + todayOffset }}
+              style={{ left: 220 + todayOffset }}
               title="Сегодня"
             />
           </div>
