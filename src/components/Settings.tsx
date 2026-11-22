@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { Plus, Trash2, Users, Layers, RotateCcw, Trash, LogOut } from 'lucide-react';
 import type { Stage, TeamMember } from '../types';
+import { EditableInput } from './EditableInput';
 
 interface SettingsProps {
   stages: Stage[];
@@ -14,6 +15,7 @@ interface SettingsProps {
   onResetData: () => Promise<void>;
   onClearData: () => Promise<void>;
   onLogout: () => void;
+  onEditingChange?: (isEditing: boolean) => void;
 }
 
 export const Settings = ({
@@ -28,10 +30,19 @@ export const Settings = ({
   onResetData,
   onClearData,
   onLogout,
+  onEditingChange,
 }: SettingsProps) => {
   const [newStageName, setNewStageName] = useState('');
   const [newMemberName, setNewMemberName] = useState('');
   const [loading, setLoading] = useState(false);
+  const editingCountRef = useRef(0);
+
+  const handleFieldEditingChange = useCallback((_fieldId: string, isEditing: boolean) => {
+    editingCountRef.current = isEditing 
+      ? editingCountRef.current + 1 
+      : Math.max(0, editingCountRef.current - 1);
+    onEditingChange?.(editingCountRef.current > 0);
+  }, [onEditingChange]);
 
   const sortedStages = [...stages].sort((a, b) => a.order - b.order);
 
@@ -86,22 +97,20 @@ export const Settings = ({
         <div className="settings-list">
           {sortedStages.map(stage => (
             <div key={stage.id} className="settings-item">
-              <input
-                type="text"
+              <EditableInput
                 value={stage.name}
-                onChange={e => onEditStage(stage.id, { name: e.target.value })}
-                onBlur={e => {
-                  if (!e.target.value.trim()) {
-                    onEditStage(stage.id, { name: 'Без названия' });
-                  }
-                }}
+                onSave={async (name) => { await onEditStage(stage.id, { name }); }}
+                fallbackValue="Без названия"
+                onEditingChange={(isEditing) => handleFieldEditingChange(`stage-name-${stage.id}`, isEditing)}
               />
-              <input
+              <EditableInput
                 type="number"
-                value={stage.order}
-                onChange={e => onEditStage(stage.id, { order: parseInt(e.target.value) || 0 })}
+                value={String(stage.order)}
+                onSave={async (order) => { await onEditStage(stage.id, { order: parseInt(order) || 0 }); }}
+                fallbackValue="0"
                 style={{ width: 60 }}
                 title="Порядок"
+                onEditingChange={(isEditing) => handleFieldEditingChange(`stage-order-${stage.id}`, isEditing)}
               />
               <button
                 className="btn btn-icon btn-sm btn-danger"
@@ -141,15 +150,11 @@ export const Settings = ({
         <div className="settings-list">
           {teamMembers.map(member => (
             <div key={member.id} className="settings-item">
-              <input
-                type="text"
+              <EditableInput
                 value={member.name}
-                onChange={e => onEditMember(member.id, { name: e.target.value })}
-                onBlur={e => {
-                  if (!e.target.value.trim()) {
-                    onEditMember(member.id, { name: 'Без имени' });
-                  }
-                }}
+                onSave={async (name) => { await onEditMember(member.id, { name }); }}
+                fallbackValue="Без имени"
+                onEditingChange={(isEditing) => handleFieldEditingChange(`member-name-${member.id}`, isEditing)}
               />
               <button
                 className="btn btn-icon btn-sm btn-danger"

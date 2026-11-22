@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { Kanban, List, BarChart3, Settings as SettingsIcon, RefreshCw } from 'lucide-react';
 import { useProjectData } from './hooks/useProjectData';
 import { Login } from './components/Login';
@@ -21,6 +21,7 @@ function App() {
     authenticate,
     logout,
     refresh,
+    setIsEditing,
     addTask,
     editTask,
     removeTask,
@@ -38,6 +39,10 @@ function App() {
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const handleEditingChange = useCallback((isEditing: boolean) => {
+    setIsEditing(isEditing);
+  }, [setIsEditing]);
 
   if (authRequired) {
     return <Login onLogin={authenticate} />;
@@ -147,6 +152,7 @@ function App() {
             onEditTask={handleEditTask}
             onUpdateTask={editTask}
             onDeleteTask={removeTask}
+            onEditingChange={handleEditingChange}
           />
         )}
 
@@ -178,6 +184,7 @@ function App() {
             onResetData={resetData}
             onClearData={clearData}
             onLogout={logout}
+            onEditingChange={handleEditingChange}
           />
         )}
       </main>

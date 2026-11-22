@@ -1,7 +1,8 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback, useRef } from 'react';
 import { Plus, Trash2, Edit2, ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import type { Task, Stage, TeamMember, TaskStatus, TaskPriority } from '../types';
 import { STATUS_LABELS, PRIORITY_LABELS, STATUS_COLORS, PRIORITY_COLORS } from '../types';
+import { EditableInput } from './EditableInput';
 
 interface TaskTableProps {
   tasks: Task[];
@@ -11,6 +12,7 @@ interface TaskTableProps {
   onEditTask: (task: Task) => void;
   onUpdateTask: (id: string, updates: Partial<Task>) => Promise<Task>;
   onDeleteTask: (id: string) => Promise<void>;
+  onEditingChange?: (isEditing: boolean) => void;
 }
 
 export const TaskTable = ({
@@ -21,12 +23,21 @@ export const TaskTable = ({
   onEditTask,
   onUpdateTask,
   onDeleteTask,
+  onEditingChange,
 }: TaskTableProps) => {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | ''>('');
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | ''>('');
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [groupByStage, setGroupByStage] = useState(true);
   const [collapsedStages, setCollapsedStages] = useState<Set<string>>(new Set());
+  const editingCountRef = useRef(0);
+
+  const handleFieldEditingChange = useCallback((_fieldId: string, isEditing: boolean) => {
+    editingCountRef.current = isEditing 
+      ? editingCountRef.current + 1 
+      : Math.max(0, editingCountRef.current - 1);
+    onEditingChange?.(editingCountRef.current > 0);
+  }, [onEditingChange]);
 
   const filteredTasks = useMemo(() => {
     return tasks.filter(task => {
@@ -77,15 +88,11 @@ export const TaskTable = ({
     <tr key={task.id}>
       <td>
         <div className="task-title">
-          <input
-            type="text"
+          <EditableInput
             value={task.title}
-            onChange={e => onUpdateTask(task.id, { title: e.target.value })}
-            onBlur={e => {
-              if (!e.target.value.trim()) {
-                onUpdateTask(task.id, { title: 'Без названия' });
-              }
-            }}
+            onSave={async (title) => { await onUpdateTask(task.id, { title }); }}
+            fallbackValue="Без названия"
+            onEditingChange={(isEditing) => handleFieldEditingChange(`task-title-${task.id}`, isEditing)}
           />
           <button className="btn btn-icon btn-sm" onClick={() => onEditTask(task)} title="Редактировать">
             <Edit2 size={14} />

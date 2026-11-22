@@ -14,14 +14,25 @@ const DAY_WIDTH = 40;
 const DAYS_BEFORE = 7;
 const DAYS_AFTER = 30;
 
+interface DragState {
+  taskId: string;
+  type: 'move' | 'resize-start' | 'resize-end';
+  startX: number;
+  originalStart: string;
+  originalEnd: string;
+  currentStart: string;
+  currentEnd: string;
+}
+
 export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => {
   const today = startOfDay(new Date());
   const startDate = addDays(today, -DAYS_BEFORE);
   const endDate = addDays(today, DAYS_AFTER);
   const totalDays = differenceInDays(endDate, startDate) + 1;
   
-  const [dragging, setDragging] = useState<{ taskId: string; type: 'move' | 'resize-start' | 'resize-end'; startX: number; originalStart: string; originalEnd: string } | null>(null);
+  const [dragging, setDragging] = useState<DragState | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const saveInProgressRef = useRef(false);
 
   const days = useMemo(() => {
     const result = [];
@@ -59,11 +70,19 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     return groups;
   }, [tasksWithDates, sortedStages]);
 
-  const getBarPosition = (task: Task) => {
+  const getBarPosition = useCallback((task: Task) => {
     if (!task.startDate || !task.endDate) return null;
     
-    const taskStart = parseISO(task.startDate);
-    const taskEnd = parseISO(task.endDate);
+    let taskStartStr = task.startDate;
+    let taskEndStr = task.endDate;
+    
+    if (dragging && dragging.taskId === task.id) {
+      taskStartStr = dragging.currentStart;
+      taskEndStr = dragging.currentEnd;
+    }
+    
+    const taskStart = parseISO(taskStartStr);
+    const taskEnd = parseISO(taskEndStr);
     
     const startOffset = differenceInDays(taskStart, startDate);
     const duration = differenceInDays(taskEnd, taskStart) + 1;
@@ -71,8 +90,10 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     return {
       left: startOffset * DAY_WIDTH,
       width: Math.max(duration * DAY_WIDTH - 4, 20),
+      startDate: taskStartStr,
+      endDate: taskEndStr,
     };
-  };
+  }, [startDate, dragging]);
 
   const todayOffset = differenceInDays(today, startDate) * DAY_WIDTH + DAY_WIDTH / 2;
 
@@ -87,6 +108,8 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
       startX: e.clientX,
       originalStart: task.startDate,
       originalEnd: task.endDate,
+      currentStart: task.startDate,
+      currentEnd: task.endDate,
     });
   }, [tasks]);
 
@@ -95,8 +118,6 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     
     const deltaX = e.clientX - dragging.startX;
     const deltaDays = Math.round(deltaX / DAY_WIDTH);
-    
-    if (deltaDays === 0) return;
     
     const originalStart = parseISO(dragging.originalStart);
     const originalEnd = parseISO(dragging.originalEnd);
@@ -115,15 +136,38 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
       if (newEnd <= newStart) return;
     }
     
-    onUpdateTask(dragging.taskId, {
-      startDate: format(newStart, 'yyyy-MM-dd'),
-      endDate: format(newEnd, 'yyyy-MM-dd'),
-    });
-  }, [dragging, onUpdateTask]);
+    const newStartStr = format(newStart, 'yyyy-MM-dd');
+    const newEndStr = format(newEnd, 'yyyy-MM-dd');
+    
+    if (newStartStr !== dragging.currentStart || newEndStr !== dragging.currentEnd) {
+      setDragging(prev => prev ? {
+        ...prev,
+        currentStart: newStartStr,
+        currentEnd: newEndStr,
+      } : null);
+    }
+  }, [dragging]);
 
-  const handleMouseUp = useCallback(() => {
+  const handleMouseUp = useCallback(async () => {
+    if (!dragging) return;
+    
+    const hasChanged = dragging.currentStart !== dragging.originalStart || 
+                       dragging.currentEnd !== dragging.originalEnd;
+    
+    if (hasChanged && !saveInProgressRef.current) {
+      saveInProgressRef.current = true;
+      try {
+        await onUpdateTask(dragging.taskId, {
+          startDate: dragging.currentStart,
+          endDate: dragging.currentEnd,
+        });
+      } finally {
+        saveInProgressRef.current = false;
+      }
+    }
+    
     setDragging(null);
-  }, []);
+  }, [dragging, onUpdateTask]);
 
   const getStageName = (stageId: string) => {
     if (stageId === 'no-stage') return 'Без этапа';
@@ -202,6 +246,8 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
                     const position = getBarPosition(task);
                     if (!position) return null;
                     
+                    const isDraggingThis = dragging?.taskId === task.id;
+                    
                     return (
                       <div key={task.id} className="gantt-task">
                         <div className="gantt-task-name" title={task.title}>
@@ -222,9 +268,10 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
                               left: position.left,
                               width: position.width,
                               backgroundColor: STATUS_COLORS[task.status],
+                              opacity: isDraggingThis ? 0.8 : 1,
                             }}
                             onMouseDown={e => handleMouseDown(e, task.id, 'move')}
-                            title={`${task.title}\n${task.startDate} — ${task.endDate}`}
+                            title={`${task.title}\n${position.startDate} — ${position.endDate}`}
                           >
                             <div
                               style={{
