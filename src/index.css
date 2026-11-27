@@ -215,6 +215,36 @@ input, select, textarea {
   border-collapse: collapse;
 }
 
+.task-table-fixed {
+  table-layout: fixed;
+  min-width: 900px;
+}
+
+.task-table-fixed colgroup .col-name {
+  width: auto;
+  min-width: 200px;
+}
+
+.task-table-fixed colgroup .col-status {
+  width: 120px;
+}
+
+.task-table-fixed colgroup .col-priority {
+  width: 110px;
+}
+
+.task-table-fixed colgroup .col-assignee {
+  width: 160px;
+}
+
+.task-table-fixed colgroup .col-date {
+  width: 130px;
+}
+
+.task-table-fixed colgroup .col-actions {
+  width: 50px;
+}
+
 .task-table th,
 .task-table td {
   padding: 12px 16px;
@@ -228,14 +258,51 @@ input, select, textarea {
   text-transform: uppercase;
   color: var(--text-secondary);
   background: var(--bg-tertiary);
+  position: sticky;
+  top: 0;
+  z-index: 5;
 }
 
-.task-table tbody tr:hover {
+.task-table .task-row:hover {
   background: var(--bg-tertiary);
 }
 
 .task-table tbody tr:last-child td {
   border-bottom: none;
+}
+
+.task-table td.col-name {
+  word-break: break-word;
+}
+
+.stage-header-row {
+  cursor: pointer;
+}
+
+.stage-header-row:hover {
+  background: var(--bg-tertiary);
+}
+
+.stage-header-cell {
+  background: var(--bg-tertiary);
+  padding: 10px 16px !important;
+}
+
+.stage-header-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-header-content .stage-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.stage-header-content .stage-badge {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .task-title {

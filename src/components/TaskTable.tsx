@@ -74,8 +74,8 @@ export const TaskTable = ({
   };
 
   const renderTaskRow = (task: Task) => (
-    <tr key={task.id}>
-      <td>
+    <tr key={task.id} className="task-row">
+      <td className="col-name">
         <div className="task-title">
           <span 
             className="task-title-text" 
@@ -89,7 +89,7 @@ export const TaskTable = ({
           </button>
         </div>
       </td>
-      <td>
+      <td className="col-status">
         <select
           className="inline-select"
           value={task.status}
@@ -106,7 +106,7 @@ export const TaskTable = ({
           ))}
         </select>
       </td>
-      <td>
+      <td className="col-priority">
         <select
           className="inline-select"
           value={task.priority}
@@ -125,7 +125,7 @@ export const TaskTable = ({
           ))}
         </select>
       </td>
-      <td>
+      <td className="col-assignee">
         <select
           className="inline-select"
           value={task.assigneeId || ''}
@@ -137,7 +137,7 @@ export const TaskTable = ({
           ))}
         </select>
       </td>
-      <td>
+      <td className="col-date">
         <input
           type="date"
           className="inline-input"
@@ -145,7 +145,7 @@ export const TaskTable = ({
           onChange={e => onUpdateTask(task.id, { startDate: e.target.value || undefined })}
         />
       </td>
-      <td>
+      <td className="col-date">
         <input
           type="date"
           className="inline-input"
@@ -153,7 +153,7 @@ export const TaskTable = ({
           onChange={e => onUpdateTask(task.id, { endDate: e.target.value || undefined })}
         />
       </td>
-      <td>
+      <td className="col-actions">
         <button
           className="btn btn-icon btn-sm btn-danger"
           onClick={() => {
@@ -168,6 +168,45 @@ export const TaskTable = ({
       </td>
     </tr>
   );
+
+  const renderStageHeader = (stageId: string, taskCount: number) => {
+    const isCollapsed = collapsedStages.has(stageId);
+    const stageName = stageId === 'no-stage' ? 'Без этапа' : getStageName(stageId);
+    
+    return (
+      <tr 
+        key={`stage-${stageId}`} 
+        className="stage-header-row"
+        onClick={() => toggleStage(stageId)}
+      >
+        <td colSpan={7} className="stage-header-cell">
+          <div className="stage-header-content">
+            {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+            <span className="stage-name">{stageName}</span>
+            <span className="stage-badge">{taskCount} задач</span>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  const renderGroupedRows = () => {
+    const rows: React.ReactNode[] = [];
+    
+    Object.entries(groupedTasks).forEach(([stageId, stageTasks]) => {
+      if (stageTasks.length === 0) return;
+      
+      rows.push(renderStageHeader(stageId, stageTasks.length));
+      
+      if (!collapsedStages.has(stageId)) {
+        stageTasks.forEach(task => {
+          rows.push(renderTaskRow(task));
+        });
+      }
+    });
+    
+    return rows;
+  };
 
   return (
     <div className="card">
@@ -226,64 +265,31 @@ export const TaskTable = ({
             <Plus size={16} /> Создать задачу
           </button>
         </div>
-      ) : groupByStage ? (
-        <div>
-          {Object.entries(groupedTasks).map(([stageId, stageTasks]) => {
-            if (stageTasks.length === 0) return null;
-            const isCollapsed = collapsedStages.has(stageId);
-            const stageName = stageId === 'no-stage' ? 'Без этапа' : getStageName(stageId);
-            
-            return (
-              <div key={stageId} className="stage-group">
-                <div
-                  className="stage-header"
-                  onClick={() => toggleStage(stageId)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-                  <h3>{stageName}</h3>
-                  <span className="stage-badge">{stageTasks.length} задач</span>
-                </div>
-                {!isCollapsed && (
-                  <div className="table-container">
-                    <table className="task-table">
-                      <thead>
-                        <tr>
-                          <th style={{ minWidth: 250 }}>Название</th>
-                          <th>Статус</th>
-                          <th>Приоритет</th>
-                          <th>Исполнитель</th>
-                          <th>Начало</th>
-                          <th>Конец</th>
-                          <th style={{ width: 50 }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {stageTasks.map(renderTaskRow)}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
       ) : (
         <div className="table-container">
-          <table className="task-table">
+          <table className="task-table task-table-fixed">
+            <colgroup>
+              <col className="col-name" />
+              <col className="col-status" />
+              <col className="col-priority" />
+              <col className="col-assignee" />
+              <col className="col-date" />
+              <col className="col-date" />
+              <col className="col-actions" />
+            </colgroup>
             <thead>
               <tr>
-                <th style={{ minWidth: 250 }}>Название</th>
+                <th>Название</th>
                 <th>Статус</th>
                 <th>Приоритет</th>
                 <th>Исполнитель</th>
                 <th>Начало</th>
                 <th>Конец</th>
-                <th style={{ width: 50 }}></th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
-              {filteredTasks.map(renderTaskRow)}
+              {groupByStage ? renderGroupedRows() : filteredTasks.map(renderTaskRow)}
             </tbody>
           </table>
         </div>
