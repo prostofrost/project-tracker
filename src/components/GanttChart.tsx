@@ -1,8 +1,9 @@
-import { useMemo, useState, useRef, useCallback } from 'react';
+import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 import { addDays, differenceInDays, format, startOfDay, getDay } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import type { Task, Stage, TeamMember } from '../types';
 import { STATUS_COLORS } from '../types';
+import { getMemberColor, getInitials } from '../utils/memberColors';
 
 interface GanttChartProps {
   tasks: Task[];
@@ -12,7 +13,10 @@ interface GanttChartProps {
 }
 
 const DAY_WIDTH = 36;
-const NAME_COL_WIDTH = 200;
+const MIN_NAME_COL_WIDTH = 160;
+const MAX_NAME_COL_WIDTH = 600;
+const DEFAULT_NAME_COL_WIDTH = 220;
+const STORAGE_KEY = 'gantt-name-col-width';
 const DAYS_BEFORE = 7;
 const DAYS_AFTER = 30;
 
@@ -31,6 +35,25 @@ function isWeekendDay(date: Date): boolean {
   return day === 0 || day === 6;
 }
 
+function loadNameColWidth(): number {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const width = parseInt(saved, 10);
+      if (width >= MIN_NAME_COL_WIDTH && width <= MAX_NAME_COL_WIDTH) {
+        return width;
+      }
+    }
+  } catch {}
+  return DEFAULT_NAME_COL_WIDTH;
+}
+
+function saveNameColWidth(width: number) {
+  try {
+    localStorage.setItem(STORAGE_KEY, String(width));
+  } catch {}
+}
+
 export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttChartProps) => {
   const now = new Date();
   const today = startOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
@@ -39,6 +62,10 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
   const totalDays = differenceInDays(endDate, startDate) + 1;
   
   const [dragging, setDragging] = useState<DragState | null>(null);
+  const [nameColWidth, setNameColWidth] = useState(loadNameColWidth);
+  const [resizingCol, setResizingCol] = useState(false);
+  const resizeStartXRef = useRef(0);
+  const resizeStartWidthRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const saveInProgressRef = useRef(false);
 
@@ -130,6 +157,13 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
   }, [tasks]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
+    if (resizingCol) {
+      const deltaX = e.clientX - resizeStartXRef.current;
+      const newWidth = Math.min(MAX_NAME_COL_WIDTH, Math.max(MIN_NAME_COL_WIDTH, resizeStartWidthRef.current + deltaX));
+      setNameColWidth(newWidth);
+      return;
+    }
+    
     if (!dragging) return;
     
     const deltaX = e.clientX - dragging.startX;
@@ -164,9 +198,15 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
         currentEnd: newEndStr,
       } : null);
     }
-  }, [dragging]);
+  }, [dragging, resizingCol]);
 
   const handleMouseUp = useCallback(async () => {
+    if (resizingCol) {
+      saveNameColWidth(nameColWidth);
+      setResizingCol(false);
+      return;
+    }
+    
     if (!dragging) return;
     
     const hasChanged = dragging.currentStart !== dragging.originalStart || 
@@ -185,7 +225,38 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
     }
     
     setDragging(null);
-  }, [dragging, onUpdateTask]);
+  }, [dragging, onUpdateTask, resizingCol, nameColWidth]);
+
+  const handleColResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resizeStartXRef.current = e.clientX;
+    resizeStartWidthRef.current = nameColWidth;
+    setResizingCol(true);
+  }, [nameColWidth]);
+
+  useEffect(() => {
+    if (!resizingCol) return;
+    
+    const handleGlobalMouseMove = (e: MouseEvent) => {
+      const deltaX = e.clientX - resizeStartXRef.current;
+      const newWidth = Math.min(MAX_NAME_COL_WIDTH, Math.max(MIN_NAME_COL_WIDTH, resizeStartWidthRef.current + deltaX));
+      setNameColWidth(newWidth);
+    };
+    
+    const handleGlobalMouseUp = () => {
+      saveNameColWidth(nameColWidth);
+      setResizingCol(false);
+    };
+    
+    document.addEventListener('mousemove', handleGlobalMouseMove);
+    document.addEventListener('mouseup', handleGlobalMouseUp);
+    
+    return () => {
+      document.removeEventListener('mousemove', handleGlobalMouseMove);
+      document.removeEventListener('mouseup', handleGlobalMouseUp);
+    };
+  }, [resizingCol, nameColWidth]);
 
   const getStageName = (stageId: string) => {
     if (stageId === 'no-stage') return 'Без этапа';
@@ -196,14 +267,6 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
   const getAssignee = (assigneeId?: string) => {
     if (!assigneeId) return null;
     return teamMembers.find(m => m.id === assigneeId) || null;
-  };
-
-  const getInitials = (name: string) => {
-    const parts = name.trim().split(/\s+/);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return name.slice(0, 2).toUpperCase();
   };
 
   if (tasksWithDates.length === 0) {
@@ -233,17 +296,20 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
         </span>
       </div>
       <div 
-        className="gantt-wrapper" 
+        className={`gantt-wrapper ${resizingCol ? 'resizing' : ''}`}
         ref={containerRef}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
         <div className="gantt-scroll-area">
-          <div className="gantt-content" style={{ width: NAME_COL_WIDTH + timelineWidth }}>
+          <div className="gantt-content" style={{ width: nameColWidth + timelineWidth }}>
             {/* Header */}
             <div className="gantt-row gantt-header-row">
-              <div className="gantt-name-cell gantt-header-name">Задача</div>
+              <div className="gantt-name-cell gantt-header-name" style={{ width: nameColWidth, minWidth: nameColWidth, maxWidth: nameColWidth }}>
+                Задача
+                <div className="gantt-col-resizer" onMouseDown={handleColResizeStart} />
+              </div>
               <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
                 <div className="gantt-day-headers">
                   {days.map((day, i) => (
@@ -269,8 +335,9 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
                   <div key={stageId} className="gantt-stage-block">
                     {/* Stage header row */}
                     <div className="gantt-row gantt-stage-row">
-                      <div className="gantt-name-cell gantt-stage-name-cell" title={getStageName(stageId)}>
+                      <div className="gantt-name-cell gantt-stage-name-cell" style={{ width: nameColWidth, minWidth: nameColWidth, maxWidth: nameColWidth }} title={getStageName(stageId)}>
                         {getStageName(stageId)}
+                        <div className="gantt-col-resizer" onMouseDown={handleColResizeStart} />
                       </div>
                       <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
                         <div className="gantt-grid-bg">
@@ -294,17 +361,27 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
                       const assignee = getAssignee(task.assigneeId);
                       const assigneeName = assignee?.name || 'Не назначен';
                       const assigneeInitials = assignee ? getInitials(assignee.name) : '—';
+                      const memberColor = getMemberColor(task.assigneeId);
                       const tooltipText = `${task.title}\nИсполнитель: ${assigneeName}\n${position.startDate} — ${position.endDate}`;
                       
                       return (
                         <div key={task.id} className="gantt-row gantt-task-row">
-                          <div className="gantt-name-cell gantt-task-name-cell" title={`${task.title}\nИсполнитель: ${assigneeName}`}>
+                          <div 
+                            className="gantt-name-cell gantt-task-name-cell" 
+                            style={{ width: nameColWidth, minWidth: nameColWidth, maxWidth: nameColWidth }}
+                            title={`${task.title}\nИсполнитель: ${assigneeName}`}
+                          >
                             <div className="gantt-task-info">
                               <span className="gantt-task-name-text">{task.title}</span>
-                              <span className={`gantt-assignee-badge ${assignee ? '' : 'unassigned'}`} title={assigneeName}>
+                              <span 
+                                className="gantt-assignee-badge"
+                                style={{ backgroundColor: memberColor.bg, color: memberColor.text }}
+                                title={assigneeName}
+                              >
                                 {assigneeInitials}
                               </span>
                             </div>
+                            <div className="gantt-col-resizer" onMouseDown={handleColResizeStart} />
                           </div>
                           <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
                             <div className="gantt-grid-bg">
@@ -333,7 +410,10 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
                               <span className="gantt-bar-label">
                                 {position.width > 80 ? task.title : ''}
                               </span>
-                              <span className={`gantt-bar-assignee ${assignee ? '' : 'unassigned'}`}>
+                              <span 
+                                className="gantt-bar-assignee"
+                                style={{ backgroundColor: memberColor.bg, color: memberColor.text }}
+                              >
                                 {assigneeInitials}
                               </span>
                               <div className="gantt-bar-resize gantt-bar-resize-right"
@@ -352,7 +432,7 @@ export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttCh
               {todayIndex >= 0 && (
                 <div
                   className="gantt-today-line"
-                  style={{ left: NAME_COL_WIDTH + todayOffset }}
+                  style={{ left: nameColWidth + todayOffset }}
                   title="Сегодня"
                 />
               )}
