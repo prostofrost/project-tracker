@@ -1,16 +1,18 @@
 import { useMemo, useState, useRef, useCallback } from 'react';
-import { addDays, differenceInDays, format, startOfDay, isWeekend, parseISO } from 'date-fns';
+import { addDays, differenceInDays, format, startOfDay, getDay } from 'date-fns';
 import { ru } from 'date-fns/locale';
-import type { Task, Stage } from '../types';
+import type { Task, Stage, TeamMember } from '../types';
 import { STATUS_COLORS } from '../types';
 
 interface GanttChartProps {
   tasks: Task[];
   stages: Stage[];
+  teamMembers: TeamMember[];
   onUpdateTask: (id: string, updates: Partial<Task>) => Promise<Task>;
 }
 
-const DAY_WIDTH = 40;
+const DAY_WIDTH = 36;
+const NAME_COL_WIDTH = 200;
 const DAYS_BEFORE = 7;
 const DAYS_AFTER = 30;
 
@@ -24,8 +26,14 @@ interface DragState {
   currentEnd: string;
 }
 
-export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => {
-  const today = startOfDay(new Date());
+function isWeekendDay(date: Date): boolean {
+  const day = getDay(date);
+  return day === 0 || day === 6;
+}
+
+export const GanttChart = ({ tasks, stages, teamMembers, onUpdateTask }: GanttChartProps) => {
+  const now = new Date();
+  const today = startOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
   const startDate = addDays(today, -DAYS_BEFORE);
   const endDate = addDays(today, DAYS_AFTER);
   const totalDays = differenceInDays(endDate, startDate) + 1;
@@ -38,10 +46,15 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     const result = [];
     for (let i = 0; i < totalDays; i++) {
       const date = addDays(startDate, i);
+      const dayNum = date.getDate();
+      const monthNum = date.getMonth();
+      const yearNum = date.getFullYear();
+      const localDate = new Date(yearNum, monthNum, dayNum);
       result.push({
-        date,
-        isToday: differenceInDays(date, today) === 0,
-        isWeekend: isWeekend(date),
+        date: localDate,
+        isToday: localDate.getTime() === today.getTime(),
+        isWeekend: isWeekendDay(localDate),
+        dayOfWeek: getDay(localDate),
       });
     }
     return result;
@@ -81,8 +94,10 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
       taskEndStr = dragging.currentEnd;
     }
     
-    const taskStart = parseISO(taskStartStr);
-    const taskEnd = parseISO(taskEndStr);
+    const [sy, sm, sd] = taskStartStr.split('-').map(Number);
+    const [ey, em, ed] = taskEndStr.split('-').map(Number);
+    const taskStart = new Date(sy, sm - 1, sd);
+    const taskEnd = new Date(ey, em - 1, ed);
     
     const startOffset = differenceInDays(taskStart, startDate);
     const duration = differenceInDays(taskEnd, taskStart) + 1;
@@ -95,7 +110,8 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     };
   }, [startDate, dragging]);
 
-  const todayOffset = differenceInDays(today, startDate) * DAY_WIDTH + DAY_WIDTH / 2;
+  const todayIndex = days.findIndex(d => d.isToday);
+  const todayOffset = todayIndex >= 0 ? todayIndex * DAY_WIDTH + DAY_WIDTH / 2 : 0;
 
   const handleMouseDown = useCallback((e: React.MouseEvent, taskId: string, type: 'move' | 'resize-start' | 'resize-end') => {
     e.preventDefault();
@@ -119,8 +135,10 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     const deltaX = e.clientX - dragging.startX;
     const deltaDays = Math.round(deltaX / DAY_WIDTH);
     
-    const originalStart = parseISO(dragging.originalStart);
-    const originalEnd = parseISO(dragging.originalEnd);
+    const [osy, osm, osd] = dragging.originalStart.split('-').map(Number);
+    const [oey, oem, oed] = dragging.originalEnd.split('-').map(Number);
+    const originalStart = new Date(osy, osm - 1, osd);
+    const originalEnd = new Date(oey, oem - 1, oed);
     
     let newStart = originalStart;
     let newEnd = originalEnd;
@@ -175,6 +193,19 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     return stage?.name || 'Без этапа';
   };
 
+  const getAssignee = (assigneeId?: string) => {
+    if (!assigneeId) return null;
+    return teamMembers.find(m => m.id === assigneeId) || null;
+  };
+
+  const getInitials = (name: string) => {
+    const parts = name.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return name.slice(0, 2).toUpperCase();
+  };
+
   if (tasksWithDates.length === 0) {
     return (
       <div className="card">
@@ -191,6 +222,8 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
     );
   }
 
+  const timelineWidth = totalDays * DAY_WIDTH;
+
   return (
     <div className="card">
       <div className="card-header">
@@ -200,124 +233,130 @@ export const GanttChart = ({ tasks, stages, onUpdateTask }: GanttChartProps) => 
         </span>
       </div>
       <div 
-        className="gantt-container" 
+        className="gantt-wrapper" 
         ref={containerRef}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
-        <div className="gantt" style={{ width: 220 + totalDays * DAY_WIDTH }}>
-          <div className="gantt-header">
-            <div className="gantt-header-tasks">Задача</div>
-            <div className="gantt-header-timeline">
-              {days.map((day, i) => (
-                <div
-                  key={i}
-                  className={`gantt-day ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
-                >
-                  <div>{format(day.date, 'd', { locale: ru })}</div>
-                  <div style={{ fontSize: 9 }}>{format(day.date, 'EEE', { locale: ru })}</div>
+        <div className="gantt-scroll-area">
+          <div className="gantt-content" style={{ width: NAME_COL_WIDTH + timelineWidth }}>
+            {/* Header */}
+            <div className="gantt-row gantt-header-row">
+              <div className="gantt-name-cell gantt-header-name">Задача</div>
+              <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
+                <div className="gantt-day-headers">
+                  {days.map((day, i) => (
+                    <div
+                      key={i}
+                      className={`gantt-day-header ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
+                      style={{ width: DAY_WIDTH }}
+                    >
+                      <div className="gantt-day-num">{format(day.date, 'd')}</div>
+                      <div className="gantt-day-name">{format(day.date, 'EEE', { locale: ru })}</div>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              </div>
             </div>
-          </div>
 
-          <div className="gantt-body">
-            {Object.entries(groupedTasks).map(([stageId, stageTasks]) => {
-              if (stageTasks.length === 0) return null;
-              
-              return (
-                <div key={stageId} className="gantt-stage">
-                  <div className="gantt-stage-header">
-                    <div className="gantt-stage-name" title={getStageName(stageId)}>{getStageName(stageId)}</div>
-                    <div className="gantt-stage-timeline">
-                      <div className="gantt-grid">
-                        {days.map((day, i) => (
-                          <div
-                            key={i}
-                            className={`gantt-grid-cell ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
-                          />
-                        ))}
+            {/* Body */}
+            <div className="gantt-body">
+              {Object.entries(groupedTasks).map(([stageId, stageTasks]) => {
+                if (stageTasks.length === 0) return null;
+                
+                return (
+                  <div key={stageId} className="gantt-stage-block">
+                    {/* Stage header row */}
+                    <div className="gantt-row gantt-stage-row">
+                      <div className="gantt-name-cell gantt-stage-name-cell" title={getStageName(stageId)}>
+                        {getStageName(stageId)}
+                      </div>
+                      <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
+                        <div className="gantt-grid-bg">
+                          {days.map((day, i) => (
+                            <div
+                              key={i}
+                              className={`gantt-grid-col ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
+                              style={{ width: DAY_WIDTH }}
+                            />
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  
-                  {stageTasks.map(task => {
-                    const position = getBarPosition(task);
-                    if (!position) return null;
                     
-                    const isDraggingThis = dragging?.taskId === task.id;
-                    
-                    return (
-                      <div key={task.id} className="gantt-task">
-                        <div className="gantt-task-name" title={task.title}>
-                          {task.title}
-                        </div>
-                        <div className="gantt-task-timeline">
-                          <div className="gantt-grid">
-                            {days.map((day, i) => (
-                              <div
-                                key={i}
-                                className={`gantt-grid-cell ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
+                    {/* Task rows */}
+                    {stageTasks.map(task => {
+                      const position = getBarPosition(task);
+                      if (!position) return null;
+                      
+                      const isDraggingThis = dragging?.taskId === task.id;
+                      const assignee = getAssignee(task.assigneeId);
+                      const assigneeName = assignee?.name || 'Не назначен';
+                      const assigneeInitials = assignee ? getInitials(assignee.name) : '—';
+                      const tooltipText = `${task.title}\nИсполнитель: ${assigneeName}\n${position.startDate} — ${position.endDate}`;
+                      
+                      return (
+                        <div key={task.id} className="gantt-row gantt-task-row">
+                          <div className="gantt-name-cell gantt-task-name-cell" title={`${task.title}\nИсполнитель: ${assigneeName}`}>
+                            <div className="gantt-task-info">
+                              <span className="gantt-task-name-text">{task.title}</span>
+                              <span className={`gantt-assignee-badge ${assignee ? '' : 'unassigned'}`} title={assigneeName}>
+                                {assigneeInitials}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="gantt-timeline-cell" style={{ width: timelineWidth }}>
+                            <div className="gantt-grid-bg">
+                              {days.map((day, i) => (
+                                <div
+                                  key={i}
+                                  className={`gantt-grid-col ${day.isToday ? 'today' : ''} ${day.isWeekend ? 'weekend' : ''}`}
+                                  style={{ width: DAY_WIDTH }}
+                                />
+                              ))}
+                            </div>
+                            <div
+                              className="gantt-bar"
+                              style={{
+                                left: position.left,
+                                width: position.width,
+                                backgroundColor: STATUS_COLORS[task.status],
+                                opacity: isDraggingThis ? 0.8 : 1,
+                              }}
+                              onMouseDown={e => handleMouseDown(e, task.id, 'move')}
+                              title={tooltipText}
+                            >
+                              <div className="gantt-bar-resize gantt-bar-resize-left"
+                                onMouseDown={e => { e.stopPropagation(); handleMouseDown(e, task.id, 'resize-start'); }}
                               />
-                            ))}
-                          </div>
-                          <div
-                            className="gantt-bar"
-                            style={{
-                              left: position.left,
-                              width: position.width,
-                              backgroundColor: STATUS_COLORS[task.status],
-                              opacity: isDraggingThis ? 0.8 : 1,
-                            }}
-                            onMouseDown={e => handleMouseDown(e, task.id, 'move')}
-                            title={`${task.title}\n${position.startDate} — ${position.endDate}`}
-                          >
-                            <div
-                              style={{
-                                position: 'absolute',
-                                left: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: 8,
-                                cursor: 'ew-resize',
-                              }}
-                              onMouseDown={e => {
-                                e.stopPropagation();
-                                handleMouseDown(e, task.id, 'resize-start');
-                              }}
-                            />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {position.width > 60 ? task.title : ''}
-                            </span>
-                            <div
-                              style={{
-                                position: 'absolute',
-                                right: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: 8,
-                                cursor: 'ew-resize',
-                              }}
-                              onMouseDown={e => {
-                                e.stopPropagation();
-                                handleMouseDown(e, task.id, 'resize-end');
-                              }}
-                            />
+                              <span className="gantt-bar-label">
+                                {position.width > 80 ? task.title : ''}
+                              </span>
+                              <span className={`gantt-bar-assignee ${assignee ? '' : 'unassigned'}`}>
+                                {assigneeInitials}
+                              </span>
+                              <div className="gantt-bar-resize gantt-bar-resize-right"
+                                onMouseDown={e => { e.stopPropagation(); handleMouseDown(e, task.id, 'resize-end'); }}
+                              />
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
-            
-            <div
-              className="gantt-today-line"
-              style={{ left: 220 + todayOffset }}
-              title="Сегодня"
-            />
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              
+              {/* Today line */}
+              {todayIndex >= 0 && (
+                <div
+                  className="gantt-today-line"
+                  style={{ left: NAME_COL_WIDTH + todayOffset }}
+                  title="Сегодня"
+                />
+              )}
+            </div>
           </div>
         </div>
       </div>

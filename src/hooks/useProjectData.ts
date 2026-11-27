@@ -10,26 +10,14 @@ export const useProjectData = () => {
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const lastUpdatedRef = useRef<string>('');
-  const isEditingRef = useRef(false);
-  const pendingRequestsRef = useRef<Set<string>>(new Set());
-
-  const setIsEditing = useCallback((editing: boolean) => {
-    isEditingRef.current = editing;
-  }, []);
 
   const fetchData = useCallback(async (silent = false) => {
-    if (silent && isEditingRef.current) {
-      return;
-    }
-    
     try {
       if (!silent) setLoading(true);
       const projectData = await api.fetchProjectData();
       if (projectData.lastUpdated !== lastUpdatedRef.current) {
-        if (!isEditingRef.current) {
-          setData(projectData);
-          lastUpdatedRef.current = projectData.lastUpdated;
-        }
+        setData(projectData);
+        lastUpdatedRef.current = projectData.lastUpdated;
       }
       setError(null);
       setAuthRequired(false);
@@ -87,12 +75,6 @@ export const useProjectData = () => {
   }, []);
 
   const editTask = useCallback(async (id: string, updates: Partial<Task>) => {
-    const requestKey = `task-${id}`;
-    if (pendingRequestsRef.current.has(requestKey)) {
-      return data?.tasks.find(t => t.id === id) as Task;
-    }
-    
-    pendingRequestsRef.current.add(requestKey);
     try {
       const updatedTask = await api.updateTask(id, updates);
       setData(prev => prev ? {
@@ -107,10 +89,8 @@ export const useProjectData = () => {
         setAuthRequired(true);
       }
       throw err;
-    } finally {
-      pendingRequestsRef.current.delete(requestKey);
     }
-  }, [data]);
+  }, []);
 
   const removeTask = useCallback(async (id: string) => {
     try {
@@ -146,12 +126,6 @@ export const useProjectData = () => {
   }, []);
 
   const editStage = useCallback(async (id: string, updates: Partial<Stage>) => {
-    const requestKey = `stage-${id}`;
-    if (pendingRequestsRef.current.has(requestKey)) {
-      return data?.stages.find(s => s.id === id) as Stage;
-    }
-    
-    pendingRequestsRef.current.add(requestKey);
     try {
       const updatedStage = await api.updateStage(id, updates);
       setData(prev => prev ? {
@@ -166,10 +140,8 @@ export const useProjectData = () => {
         setAuthRequired(true);
       }
       throw err;
-    } finally {
-      pendingRequestsRef.current.delete(requestKey);
     }
-  }, [data]);
+  }, []);
 
   const removeStage = useCallback(async (id: string) => {
     try {
@@ -205,12 +177,6 @@ export const useProjectData = () => {
   }, []);
 
   const editMember = useCallback(async (id: string, updates: Partial<TeamMember>) => {
-    const requestKey = `member-${id}`;
-    if (pendingRequestsRef.current.has(requestKey)) {
-      return data?.teamMembers.find(m => m.id === id) as TeamMember;
-    }
-    
-    pendingRequestsRef.current.add(requestKey);
     try {
       const updatedMember = await api.updateMember(id, updates);
       setData(prev => prev ? {
@@ -225,10 +191,8 @@ export const useProjectData = () => {
         setAuthRequired(true);
       }
       throw err;
-    } finally {
-      pendingRequestsRef.current.delete(requestKey);
     }
-  }, [data]);
+  }, []);
 
   const removeMember = useCallback(async (id: string) => {
     try {
@@ -286,7 +250,6 @@ export const useProjectData = () => {
     authenticate,
     logout,
     refresh: () => fetchData(false),
-    setIsEditing,
     addTask,
     editTask,
     removeTask,
